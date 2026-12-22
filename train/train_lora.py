@@ -27,6 +27,7 @@ from transformers import (
     AutoTokenizer,
     Trainer,
     TrainingArguments,
+    set_seed,
 )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -35,10 +36,13 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from fused_moe_patch import patch_ling3_fast_all
 
-SURGICAL_TARGET_MODULES = [
+ATTENTION_ONLY_TARGET_MODULES = [
     "q_proj", "k_proj", "v_proj", "o_proj",
     "f_proj", "b_proj", "g_proj",
     "q_a_proj", "q_b_proj", "kv_a_proj_with_mqa", "kv_b_proj", "dense",
+]
+
+SURGICAL_TARGET_MODULES = ATTENTION_ONLY_TARGET_MODULES + [
     "shared_experts.gate_proj", "shared_experts.up_proj", "shared_experts.down_proj",
     "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj",
 ]
@@ -133,13 +137,20 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description="Native BF16 Surgical MoE LoRA trainer for Ling-3.0-tiny.")
     ap.add_argument("--model-id", type=str, default=cfg.get("model_id", "inclusionAI/Ling-3.0-tiny"))
-    ap.add_argument("--train-file", type=str, default="data/train.jsonl")
-    ap.add_argument("--val-file", type=str, default="data/val.jsonl")
-    ap.add_argument("--output-dir", type=str, default="outputs/ling3_router_guard_lora")
+    ap.add_argument("--revision", default=cfg["revision"])
+    ap.add_argument("--train-file", type=str, default="runs/v1/data/train.jsonl")
+    ap.add_argument("--val-file", type=str, default="runs/v1/data/val.jsonl")
+    ap.add_argument("--output-dir", type=str, default="runs/retrained-v1")
     ap.add_argument("--max-seq-len", type=int, default=int(cfg.get("max_seq_len", 1024)))
     ap.add_argument("--rank", type=int, default=int(lora_d.get("rank", 16)))
     ap.add_argument("--alpha", type=int, default=int(lora_d.get("alpha", 32)))
     ap.add_argument("--lora-dropout", type=float, default=float(lora_d.get("dropout", 0.05)))
+    ap.add_argument(
+        "--target-scope",
+        choices=["surgical", "attention_only"],
+        default="surgical",
+        help="surgical=Attention+SharedExperts+Layer0Dense (234 mods); attention_only=Attention only (162 mods).",
+    )
     ap.add_argument("--epochs", type=float, default=float(tr_d.get("epochs", 4.0)))
     ap.add_argument("--batch-size", type=int, default=int(tr_d.get("per_device_train_batch_size", 4)))
     ap.add_argument("--grad-accum", type=int, default=int(tr_d.get("gradient_accumulation_steps", 4)))
@@ -147,14 +158,28 @@ def main() -> int:
     ap.add_argument("--eval-steps", type=int, default=int(tr_d.get("eval_steps", 20)))
     ap.add_argument("--optim", type=str, default=str(tr_d.get("optim", "adamw_torch_fused")))
     ap.add_argument("--seed", type=int, default=int(tr_d.get("seed", 42)))
+    ap.add_argument(
+        "--allow-custom-data",
+        action="store_true",
+        help="Skip v1 SHA-256 lock check when training on custom/ablation dataset splits.",
+    )
     args = ap.parse_args()
 
+    # Set all RNGs before model creation, the MoE probe and LoRA initialization.
+    set_seed(args.seed)
+    if not args.allow_custom_data:
+        sys.path.insert(0, str(SCRIPT_DIR.parent))
+        from prepare import verify_training_files
+        verify_training_files(Path(args.train_file), Path(args.val_file))
+    model_ref = {} if Path(args.model_id).is_dir() else {"revision": args.revision}
     out_dir = Path(args.output_dir)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise FileExistsError(f"Choose a new output directory: {out_dir}")
     adapter_dir = out_dir / "adapter"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"[Train] Loading tokenizer: {args.model_id}")
-    tokenizer = AutoTokenizer.from_pretrained(args.model_id, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id, trust_remote_code=True, **model_ref)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
 
@@ -167,8 +192,12 @@ def main() -> int:
         dtype=torch.bfloat16,
         device_map="cuda",
         trust_remote_code=True,
+        **model_ref,
     )
     model.config.use_cache = False
+
+    # Record true base model parameter count BEFORE FusedMoE moves 23x128 routed experts into non-Parameter buffers
+    true_base_total_params = sum(p.numel() for p in model.parameters())
 
     patched_moe = patch_ling3_fast_all(model)
     assert patched_moe == 23, f"Expected 23 MoE layers patched, got {patched_moe}"
@@ -176,28 +205,35 @@ def main() -> int:
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()
 
+    target_modules = SURGICAL_TARGET_MODULES if args.target_scope == "surgical" else ATTENTION_ONLY_TARGET_MODULES
+    expected_lora_mods = 234 if args.target_scope == "surgical" else 162
+
     lora_cfg = LoraConfig(
         r=args.rank,
         lora_alpha=args.alpha,
         lora_dropout=args.lora_dropout,
         bias="none",
         task_type="CAUSAL_LM",
-        target_modules=SURGICAL_TARGET_MODULES,
+        target_modules=target_modules,
     )
     model = get_peft_model(model, lora_cfg)
 
     lora_a_names = [n for n, _ in model.named_modules() if n.endswith("lora_A.default")]
     routed_hits = [n for n in lora_a_names if ".experts." in n]
     gate_hits = [n for n in lora_a_names if ".gate." in n and "gate_proj" not in n]
-    assert len(lora_a_names) == 234, f"Expected 234 surgical LoRA modules, got {len(lora_a_names)}"
+    assert len(lora_a_names) == expected_lora_mods, (
+        f"Expected {expected_lora_mods} LoRA modules for scope={args.target_scope}, got {len(lora_a_names)}"
+    )
     assert len(routed_hits) == 0, f"MoE isolation violated! Routed experts targeted: {routed_hits[:3]}"
     assert len(gate_hits) == 0, f"MoE isolation violated! Router gates targeted: {gate_hits[:3]}"
 
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    total_params = sum(p.numel() for p in model.parameters())
+    true_total_with_lora = true_base_total_params + trainable_params
+    trainable_ratio_pct = round(trainable_params / true_total_with_lora * 100.0, 4)
     print(
-        f"[Train] Surgical MoE LoRA verified: 234 modules (0 routed experts, 0 router gates), "
-        f"trainable={trainable_params:,} ({trainable_params / total_params * 100:.3f}%)"
+        f"[Train] MoE LoRA verified (scope={args.target_scope}): {len(lora_a_names)} modules "
+        f"(0 routed experts, 0 router gates), trainable={trainable_params:,} / "
+        f"true_total={true_total_with_lora:,} ({trainable_ratio_pct:.4f}%)"
     )
 
     ta_sig = inspect.signature(TrainingArguments.__init__).parameters
@@ -208,9 +244,9 @@ def main() -> int:
         per_device_eval_batch_size=args.batch_size,
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
-        lr_scheduler_type="cosine",
-        weight_decay=0.01,
-        max_grad_norm=1.0,
+        lr_scheduler_type=tr_d["lr_scheduler_type"],
+        weight_decay=float(tr_d["weight_decay"]),
+        max_grad_norm=float(tr_d["max_grad_norm"]),
         bf16=True,
         fp16=False,
         optim=args.optim,
@@ -230,7 +266,7 @@ def main() -> int:
         dataloader_num_workers=2,
     )
     if "warmup_ratio" in ta_sig:
-        ta_kwargs["warmup_ratio"] = 0.06
+        ta_kwargs["warmup_ratio"] = float(tr_d["warmup_ratio"])
     else:
         ta_kwargs["warmup_steps"] = 10
 
@@ -260,13 +296,23 @@ def main() -> int:
     )
     summary = {
         "training_status": "complete",
+        "version": "v1-retrained",
+        "seed": args.seed,
+        "revision": model_ref.get("revision", "local directory"),
+        "eval_steps": args.eval_steps,
+        "torch": str(torch.__version__),
+        "gpu": torch.cuda.get_device_name(),
         "model_id": args.model_id,
         "precision": "native_bf16_fused_moe_masked_lm_head",
         "optim": args.optim,
         "lora_rank": args.rank,
         "lora_alpha": args.alpha,
+        "target_scope": args.target_scope,
         "lora_modules": len(lora_a_names),
         "trainable_params": trainable_params,
+        "true_base_total_params": true_base_total_params,
+        "true_total_params_with_lora": true_total_with_lora,
+        "trainable_ratio_pct": trainable_ratio_pct,
         "train_samples": len(train_ds),
         "val_samples": len(val_ds),
         "epochs": args.epochs,
@@ -279,7 +325,7 @@ def main() -> int:
         else None,
         "best_model_checkpoint": trainer.state.best_model_checkpoint,
         "elapsed_sec": elapsed_sec,
-        "peak_vram_gb": peak_vram_gb,
+        "peak_allocated_gib": peak_vram_gb,
         "adapter_dir": str(adapter_dir),
     }
     (out_dir / "train_summary.json").write_text(

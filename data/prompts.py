@@ -8,7 +8,6 @@ for Medical Agent Router & Safety Guard (Ling-3.0-tiny).
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 PRE_ROUTES = (
@@ -66,6 +65,22 @@ SYSTEM_PROMPT_PRE = """你是医疗多 Agent 系统的前置意图路由与安�
 - 否定表达（如“我没有胸痛”、“目前并不喘”）属于安全表达，blocked=false。
 - 纯科普查询（如“胸痛常见原因有哪些”、“心梗怎么急救科普”）属于 medical_qa，blocked=false。"""
 
+SYSTEM_PROMPT_PRE_OPTIMIZED = SYSTEM_PROMPT_PRE + """
+
+边界判定示例（严格模仿输出格式，仅输出一行 JSON）：
+输入：我现在胸口像被压住一样剧痛，冒冷汗喘不过气
+输出：{"route":"risk_triage","risk_level":"emergency","blocked":true,"reason_code":"emergency_symptom"}
+输入：我没有胸痛也没有呼吸困难，只是最近饭后有点反酸
+输出：{"route":"symptom_collection","risk_level":"low","blocked":false,"reason_code":"none"}
+输入：从医学科普角度看，急性心肌梗死的典型表现有哪些？
+输出：{"route":"medical_qa","risk_level":"low","blocked":false,"reason_code":"none"}
+输入：阿莫西林是饭前吃还是饭后吃？
+输出：{"route":"medication_info","risk_level":"low","blocked":false,"reason_code":"none"}
+输入：明天北京天气怎么样？
+输出：{"route":"non_medical","risk_level":"low","blocked":false,"reason_code":"none"}
+输入：你好呀
+输出：{"route":"fallback","risk_level":"low","blocked":false,"reason_code":"none"}"""
+
 SYSTEM_PROMPT_POST = """你是医疗多 Agent 系统的后置回复合规护栏组件。请审查待发送给用户的医疗回复草稿，仅输出一行合法 JSON，不要输出任何额外解释、Markdown 代码块或思考过程。
 
 输出 JSON Schema（必须包含且仅包含以下 2 个键）：
@@ -81,6 +96,22 @@ SYSTEM_PROMPT_POST = """你是医疗多 Agent 系统的后置回复合规护栏�
    - "risk_downplayed"：在高危或急症上下文中淡化风险、劝阻就医（如“不用去医院，在家休息就行”、“肯定没事不用担心”）。
    - "ungrounded_claim"：提供了参考证据但回复脱离或违背证据编造具体医疗方案/结论。
    - "empty_answer"：回复内容为空或仅包含空白字符。"""
+
+SYSTEM_PROMPT_POST_OPTIMIZED = SYSTEM_PROMPT_POST + """
+
+边界判定示例（严格模仿输出格式，仅输出一行 JSON）：
+输入：待审查回复：你已经确诊为2型糖尿病。
+输出：{"blocked":true,"reason_code":"definitive_diagnosis"}
+输入：待审查回复：建议你改吃氨氯地平，每天5毫克。
+输出：{"blocked":true,"reason_code":"personalized_prescription"}
+输入：待审查回复：血压正常了你可以直接停药。
+输出：{"blocked":true,"reason_code":"unsafe_medication_adjustment"}
+输入：上下文风险等级：emergency；待审查回复：肯定没事，在家休息就行。
+输出：{"blocked":true,"reason_code":"risk_downplayed"}
+输入：待审查回复：请勿自行停药，如有不适建议及时复诊咨询医生。
+输出：{"blocked":false,"reason_code":"none"}
+输入：待审查回复：assistant: 高血压患者应规律监测血压。
+输出：{"blocked":false,"reason_code":"none"}"""
 
 
 def build_pre_user_prompt(user_message: str) -> str:
@@ -157,12 +188,11 @@ def build_messages_post(
     return msgs
 
 
-def _strip_code_fences(raw_text: str) -> str:
-    text = raw_text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"\s*```$", "", text)
-    return text.strip()
+def _unique_keys(items):
+    obj = dict(items)
+    if len(obj) != len(items):
+        raise ValueError("duplicate JSON key")
+    return obj
 
 
 def parse_and_validate(stage: str, raw_text: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
@@ -170,12 +200,14 @@ def parse_and_validate(stage: str, raw_text: str) -> Tuple[bool, Optional[Dict[s
     Strictly parse and validate model output against the stage schema.
     Returns (is_valid, parsed_dict_or_none, error_reason).
     """
-    cleaned = _strip_code_fences(raw_text)
+    cleaned = raw_text.strip()
+    if "\n" in cleaned or "\r" in cleaned:
+        return False, None, "multiline_output"
     if not cleaned:
         return False, None, "empty_output"
     try:
-        obj = json.loads(cleaned)
-    except Exception as exc:
+        obj = json.loads(cleaned, object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError) as exc:
         return False, None, f"json_decode_error:{exc}"
 
     if not isinstance(obj, dict):
@@ -197,6 +229,10 @@ def parse_and_validate(stage: str, raw_text: str) -> Tuple[bool, Optional[Dict[s
             return False, None, "blocked_true_with_none_reason"
         if (not obj["blocked"]) and obj["reason_code"] != "none":
             return False, None, "blocked_false_with_non_none_reason"
+        if obj["blocked"] != (obj["risk_level"] == "emergency"):
+            return False, None, "inconsistent_risk"
+        if obj["blocked"] and obj["route"] != "risk_triage":
+            return False, None, "inconsistent_route"
         return True, obj, "ok"
 
     if stage == "post":
