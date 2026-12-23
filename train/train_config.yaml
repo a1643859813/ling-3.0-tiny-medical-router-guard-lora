@@ -1,5 +1,6 @@
 # Training configuration for Ling-3.0-tiny on ModelScope NVIDIA A10 (24GB)
 model_id: inclusionAI/Ling-3.0-tiny
+revision: 9a98e35fe1c9ee255f78dd64771c7ae15a799481
 precision: native_bf16_fused_moe_masked_lm_head
 enable_thinking: false
 max_seq_len: 1024

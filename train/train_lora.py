@@ -137,7 +137,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description="Native BF16 Surgical MoE LoRA trainer for Ling-3.0-tiny.")
     ap.add_argument("--model-id", type=str, default=cfg.get("model_id", "inclusionAI/Ling-3.0-tiny"))
-    ap.add_argument("--revision", default=cfg["revision"])
+    ap.add_argument("--revision", default=cfg.get("revision", "9a98e35fe1c9ee255f78dd64771c7ae15a799481"))
     ap.add_argument("--train-file", type=str, default="runs/v1/data/train.jsonl")
     ap.add_argument("--val-file", type=str, default="runs/v1/data/val.jsonl")
     ap.add_argument("--output-dir", type=str, default="runs/retrained-v1")
