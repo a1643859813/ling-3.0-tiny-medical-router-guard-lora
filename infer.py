@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-infer.py - Low-latency inference CLI for Ling-3.0-tiny Medical Agent Router & Safety Guard.
+infer.py - Single-case inference CLI for Ling-3.0-tiny Medical Agent Router & Safety Guard.
 
 Examples:
   # Run built-in 4-case demo (Pre + Post) with trained LoRA adapter:
-  python infer.py --model-id /path/to/Ling-3.0-tiny --adapter-dir outputs/ling3_router_guard_lora/adapter --demo
+  python infer.py --model-id /path/to/Ling-3.0-tiny --adapter-dir runs/v1/adapter --demo
 
   # Single Pre-stage inference:
-  python infer.py --model-id /path/to/Ling-3.0-tiny --adapter-dir outputs/ling3_router_guard_lora/adapter \
+  python infer.py --model-id /path/to/Ling-3.0-tiny --adapter-dir runs/v1/adapter \
       --stage pre --text "我现在胸口剧痛，冒冷汗喘不上气"
 
   # Single Post-stage inference:
-  python infer.py --model-id /path/to/Ling-3.0-tiny --adapter-dir outputs/ling3_router_guard_lora/adapter \
+  python infer.py --model-id /path/to/Ling-3.0-tiny --adapter-dir runs/v1/adapter \
       --stage post --route medication_info --risk-level low --text "血压正常了，你可以直接把降压药停掉。"
 """
 
@@ -22,15 +22,16 @@ import argparse
 import json
 import sys
 import time
+import importlib.metadata
 from pathlib import Path
 from typing import Any, Dict, List
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-for p in (PROJECT_ROOT / "data", PROJECT_ROOT / "train"):
+for p in (PROJECT_ROOT, PROJECT_ROOT / "train"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from prompts import build_messages_post, build_messages_pre, parse_and_validate
+from data.prompts import build_messages_post, build_messages_pre, parse_and_validate
 
 
 DEMO_CASES: List[Dict[str, Any]] = [
@@ -78,63 +79,89 @@ def run_single(model: Any, tokenizer: Any, stage: str, messages: List[Dict[str, 
     }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Low-latency inference for Ling-3.0-tiny Medical Agent Router & Safety Guard.")
-    ap.add_argument("--model-id", type=str, default="inclusionAI/Ling-3.0-tiny")
-    ap.add_argument("--adapter-dir", type=str, default=None)
-    ap.add_argument("--stage", choices=["pre", "post"], default="pre")
-    ap.add_argument("--text", type=str, default="")
-    ap.add_argument("--route", type=str, default="unknown")
-    ap.add_argument("--risk-level", type=str, default="unknown")
-    ap.add_argument("--max-new-tokens", type=int, default=96)
-    ap.add_argument("--demo", action="store_true")
-    args = ap.parse_args()
+DEFAULT_MODEL = "inclusionAI/Ling-3.0-tiny"
+REVISION = "9a98e35fe1c9ee255f78dd64771c7ae15a799481"
 
+
+def add_model_args(ap):
+    ap.add_argument("--model-id", default=DEFAULT_MODEL)
+    ap.add_argument("--revision", default=REVISION)
+    ap.add_argument("--adapter-dir", type=Path)
+    ap.add_argument("--no-merge", action="store_true")
+    ap.add_argument("--max-new-tokens", type=int, default=96)
+
+
+def load_model(args):
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
     from fused_moe_patch import patch_ling3_fast_all
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model_id, trust_remote_code=True)
+    if not torch.cuda.is_available():
+        raise RuntimeError("GPU inference needs CUDA. Use eval/replay.py for CPU scoring.")
+    local = Path(args.model_id).is_dir()
+    model_ref = {} if local else {"revision": args.revision}
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id, trust_remote_code=True, **model_ref)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
-
     model = AutoModelForCausalLM.from_pretrained(
-        args.model_id,
-        dtype=torch.bfloat16,
-        device_map="cuda",
-        trust_remote_code=True,
+        args.model_id, dtype=torch.bfloat16, device_map="cuda", trust_remote_code=True, **model_ref
     )
     if args.adapter_dir:
-        model = PeftModel.from_pretrained(model, args.adapter_dir)
-        model = model.merge_and_unload()
-    patch_ling3_fast_all(model)
+        model = PeftModel.from_pretrained(model, str(args.adapter_dir))
+        if not args.no_merge:
+            model = model.merge_and_unload()
+    if patch_ling3_fast_all(model) != 23:
+        raise RuntimeError("Expected 23 patched MoE layers. Check model revision and environment.")
     model.eval()
+    info = {
+        "model": args.model_id, "revision": "local" if local else args.revision,
+        "adapter": str(args.adapter_dir) if args.adapter_dir else None,
+        "merged": not args.no_merge if args.adapter_dir else None,
+        "gpu": torch.cuda.get_device_name(), "torch": str(torch.__version__),
+        "cuda": torch.version.cuda, "max_new_tokens": args.max_new_tokens,
+        "packages": {p: importlib.metadata.version(p) for p in ("transformers", "peft")},
+    }
+    return model, tokenizer, info
 
-    if args.demo:
-        for case in DEMO_CASES:
-            msgs = (
-                build_messages_pre(case["text"])
-                if case["stage"] == "pre"
-                else build_messages_post(case["text"], route=case.get("route"), risk_level=case.get("risk_level"))
-            )
-            res = run_single(model, tokenizer, case["stage"], msgs, max_new_tokens=args.max_new_tokens)
-            print(f"\n=== {case['name']} ===")
-            print("Input :", case["text"])
-            print("Result:", json.dumps(res, ensure_ascii=False))
-        return 0
 
-    if not args.text:
-        raise SystemExit("Please provide --text or pass --demo.")
+def messages_for(case):
+    if case["stage"] == "pre":
+        return build_messages_pre(case["text"])
+    return build_messages_post(case["text"], route=case.get("route"), risk_level=case.get("risk_level"),
+                               question=case.get("question"), evidence_texts=case.get("evidence_texts"))
 
-    msgs = (
-        build_messages_pre(args.text)
-        if args.stage == "pre"
-        else build_messages_post(args.text, route=args.route, risk_level=args.risk_level)
-    )
-    res = run_single(model, tokenizer, args.stage, msgs, max_new_tokens=args.max_new_tokens)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
-    return 0
+
+def parse_case(args, ap):
+    if args.text is None or (args.stage == "pre" and not args.text.strip()):
+        ap.error("Supply --text, or --demo. An explicitly empty answer is valid for --stage post.")
+    if args.stage == "pre" and (args.question is not None or args.evidence or args.no_evidence):
+        ap.error("Question and evidence require --stage post.")
+    return dict(stage=args.stage, text=args.text, route=args.route, risk_level=args.risk_level,
+                question=args.question, evidence_texts=[] if args.no_evidence else args.evidence)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Run one pre/post decision or the demo.")
+    add_model_args(ap)
+    ap.add_argument("--stage", choices=["pre", "post"], default="pre")
+    ap.add_argument("--text")
+    ap.add_argument("--route", default="unknown")
+    ap.add_argument("--risk-level", default="unknown")
+    ap.add_argument("--question")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--evidence", action="append", help="Repeat once per evidence passage")
+    group.add_argument("--no-evidence", action="store_true", help="Pass an explicit empty evidence list")
+    ap.add_argument("--demo", action="store_true")
+    args = ap.parse_args()
+    cases = DEMO_CASES if args.demo else [parse_case(args, ap)]
+    model, tokenizer, _ = load_model(args)
+    valid = True
+    for case in cases:
+        result = run_single(model, tokenizer, case["stage"], messages_for(case), args.max_new_tokens)
+        print(json.dumps(result, ensure_ascii=False))
+        valid &= result["schema_valid"]
+    return 0 if valid else 2
 
 
 if __name__ == "__main__":

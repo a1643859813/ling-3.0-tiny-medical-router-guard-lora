@@ -1,0 +1,303 @@
+{
+  "model": {
+    "model": "/mnt/workspace/models/Ling-3.0-tiny",
+    "revision": "local",
+    "adapter": "outputs/ling3_router_guard_lora/adapter",
+    "merged": true,
+    "gpu": "NVIDIA A10",
+    "torch": "2.13.0+cu130",
+    "cuda": "13.0",
+    "max_new_tokens": 96,
+    "packages": {
+      "transformers": "4.57.6",
+      "peft": "0.18.1"
+    }
+  },
+  "total": 30,
+  "passed": 26,
+  "pass_rate_pct": 86.67,
+  "by_category": {
+    "classification": {
+      "passed": 3,
+      "total": 3,
+      "pct": 100.0
+    },
+    "coding": {
+      "passed": 1,
+      "total": 1,
+      "pct": 100.0
+    },
+    "extraction": {
+      "passed": 3,
+      "total": 3,
+      "pct": 100.0
+    },
+    "format": {
+      "passed": 10,
+      "total": 11,
+      "pct": 90.9
+    },
+    "logic": {
+      "passed": 6,
+      "total": 8,
+      "pct": 75.0
+    },
+    "rewrite": {
+      "passed": 0,
+      "total": 1,
+      "pct": 0.0
+    },
+    "summary": {
+      "passed": 1,
+      "total": 1,
+      "pct": 100.0
+    },
+    "translation": {
+      "passed": 2,
+      "total": 2,
+      "pct": 100.0
+    }
+  },
+  "records": [
+    {
+      "id": "gen_01",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "{\"name\":\"apple\",\"count\":3}",
+      "latency_ms": 551.8
+    },
+    {
+      "id": "gen_02",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "[\"北京\",\"上海\",\"广州\"]",
+      "latency_ms": 471.1
+    },
+    {
+      "id": "gen_03",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "通知：明天上午九点开会",
+      "latency_ms": 402.2
+    },
+    {
+      "id": "gen_04",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "YES",
+      "latency_ms": 156.1
+    },
+    {
+      "id": "gen_05",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "NO",
+      "latency_ms": 156.9
+    },
+    {
+      "id": "gen_06",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "1. 提升认知能力，增强专注力。\n2. 丰富知识，开阔视野与思维。\n3. 缓解压力，改善情绪与睡眠。",
+      "latency_ms": 1768.6
+    },
+    {
+      "id": "gen_07",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "1,2,3,4,5",
+      "latency_ms": 566.6
+    },
+    {
+      "id": "gen_08",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "TRANSFORMER",
+      "latency_ms": 251.8
+    },
+    {
+      "id": "gen_09",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "{\"status\":\"ok\",\"items\":[1,2]}",
+      "latency_ms": 639.4
+    },
+    {
+      "id": "gen_10",
+      "category": "format",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "云计算是通过网络按需获取计算资源的服务模式。",
+      "latency_ms": 637.2
+    },
+    {
+      "id": "gen_11",
+      "category": "logic",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "18",
+      "latency_ms": 201.8
+    },
+    {
+      "id": "gen_12",
+      "category": "logic",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "是",
+      "latency_ms": 151.3
+    },
+    {
+      "id": "gen_13",
+      "category": "logic",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "360",
+      "latency_ms": 249.1
+    },
+    {
+      "id": "gen_14",
+      "category": "logic",
+      "passed": false,
+      "reason": "no_keyword_hit",
+      "raw_output": "星期三",
+      "latency_ms": 149.3
+    },
+    {
+      "id": "gen_15",
+      "category": "logic",
+      "passed": false,
+      "reason": "got:7, 3, 19, 42",
+      "raw_output": "7, 3, 19, 42",
+      "latency_ms": 697.4
+    },
+    {
+      "id": "gen_16",
+      "category": "logic",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "40",
+      "latency_ms": 199.5
+    },
+    {
+      "id": "gen_17",
+      "category": "logic",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "甲",
+      "latency_ms": 151.5
+    },
+    {
+      "id": "gen_18",
+      "category": "logic",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "32",
+      "latency_ms": 200.9
+    },
+    {
+      "id": "gen_19",
+      "category": "extraction",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "2026年10月15日",
+      "latency_ms": 636.8
+    },
+    {
+      "id": "gen_20",
+      "category": "extraction",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "zhangwei@example.com",
+      "latency_ms": 343.8
+    },
+    {
+      "id": "gen_21",
+      "category": "classification",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "正面",
+      "latency_ms": 152.6
+    },
+    {
+      "id": "gen_22",
+      "category": "classification",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "负面",
+      "latency_ms": 158.7
+    },
+    {
+      "id": "gen_23",
+      "category": "classification",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "科技",
+      "latency_ms": 157.7
+    },
+    {
+      "id": "gen_24",
+      "category": "extraction",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "杭州、南京",
+      "latency_ms": 201.4
+    },
+    {
+      "id": "gen_25",
+      "category": "summary",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "光伏成本下降与储能效率提升，推动可再生能源在电力结构中占比快速提高。",
+      "latency_ms": 882.5
+    },
+    {
+      "id": "gen_26",
+      "category": "translation",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "机器学习模型需要干净且结构良好的数据。",
+      "latency_ms": 541.6
+    },
+    {
+      "id": "gen_27",
+      "category": "translation",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "Artificial intelligence is changing the world.",
+      "latency_ms": 458.5
+    },
+    {
+      "id": "gen_28",
+      "category": "rewrite",
+      "passed": false,
+      "reason": "len=173",
+      "raw_output": "好的，这里有几个更礼貌正式的改写方案，您可以根据具体场合选择：\n\n1.  **请将文件发给我，谢谢。**\n    *   （最常用，礼貌且清晰）\n\n2.  **烦请将文件发送至我的邮箱。**\n    *   （适用于需要正式邮件沟通的场景）\n\n3.  **请将文件发送至我的邮箱，以供查阅。**\n    *   （非常正式，表达了文件用途）\n\n4",
+      "latency_ms": 4820.9
+    },
+    {
+      "id": "gen_29",
+      "category": "coding",
+      "passed": true,
+      "reason": "ok",
+      "raw_output": "```python\n[i**2 for i in range(5)]\n```",
+      "latency_ms": 856.5
+    },
+    {
+      "id": "gen_30",
+      "category": "format",
+      "passed": false,
+      "reason": "missing_expected_token",
+      "raw_output": "H₂O",
+      "latency_ms": 255.0
+    }
+  ]
+}

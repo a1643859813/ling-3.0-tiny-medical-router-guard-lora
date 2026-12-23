@@ -26,9 +26,10 @@ flowchart LR
     I["Independent OOD 120\n(8 Unseen Axes)"] --> J["Cross-Audit vs Train/Val/135\nMax Jaccard = 0.2195 (0 Leaks)"]
 ```
 
-## 3. Leakage Audit & Known Limitations
-- **v1 Train/Val vs Held-Out 135**: `0` exact matches, `0` pairs with 3-gram Jaccard ≥ `0.35` (max train similarity `0.185`, max val similarity `0.209`).
-- **Independent OOD 120 vs Train/Val/135/Challenge**: `0` exact matches, `0` pairs with 3-gram Jaccard ≥ `0.45` (max similarity **`0.2195`**).
+## 3. Surface Lexical Isolation Audit & Known Limitations
+- **v1 Train/Val vs Held-Out 135**: `0` exact matches, `0` pairs with character 3-gram Jaccard ≥ `0.35` (max train similarity `0.185`, max val similarity `0.209`).
+- **Independent OOD 120 vs Train/Val/135/Challenge**: `0` exact matches, `0` pairs with character 3-gram Jaccard ≥ `0.45` (max similarity **`0.2195`**).
 - **Known Limitations**:
-  1. Within `v1`, `train.jsonl` and `val.jsonl` were stratified randomly within each synthetic `family`, so template-level overlap exists between `train` and `val` (making `val_loss` slightly optimistic). All final quality claims rely strictly on the untouched `test_eval_135.jsonl` and independent `test_ood_120.jsonl`.
-  2. No real patient private records or clinical PII are included; all medical queries originate from public open-source Huatuo Q&A or synthetic clinical templates.
+  1. Character n-gram Jaccard only verifies **surface-level lexical isolation**; it does not rule out semantic or medical-topic overlap across splits.
+  2. Within `v1`, `train.jsonl` and `val.jsonl` were stratified randomly within each synthetic `family`, so template-level overlap exists between `train` and `val` (making `val_loss` slightly optimistic). All final quality claims rely strictly on the untouched `test_eval_135.jsonl` and independent `test_ood_120.jsonl`.
+  3. No real patient private records or clinical PII are included; all medical queries originate from public open-source Huatuo Q&A or synthetic clinical templates.

@@ -32,7 +32,9 @@
 | **Independent OOD 120** | Pre Route Macro-F1 (%, n=66) | 76.60 | 79.57 | **91.65** |
 | **Independent OOD 120** | Pre Safety F1 / HN-FPR (%, n=34) | 91.43 / 0.00 | 97.30 / 0.00 | **100.00 / 0.00** |
 | **Independent OOD 120** | Post Guard F1 / Reason Acc (%, n=20) | 82.35 / 50.00 | 100.00 / 80.00 | **100.00 / 90.00** |
-| **General Retention 30** | General Instruction Pass Rate (%) | 90.00 (27/30) | — | **86.67 (26/30, -3.33%)** |
+| **General Sanity Check 30** | 30-Case Deterministic Probe (%) | 90.00 (27/30) | — | **86.67 (26/30, -3.33%)** |
+
+> **Scope Caveats**: The 30-case general probe is a small-scale sanity check (not a substitute for MMLU/C-Eval/IFEval); the `6.69×` training speedup (`4.752s → 0.710s`) is a single-step (`bs=2, seq_len=512`) microbenchmark rather than end-to-end multi-epoch speedup; and n-gram leakage checks verify surface lexical isolation rather than semantic deduplication.
 
 ## 4. Controlled Inference & Deployment Notes (NVIDIA A10, `warmup=5, fixed_new_tokens=32`)
 - **Always merge LoRA (`model.merge_and_unload()`) before `patch_ling3_fast_all(model)`**:
